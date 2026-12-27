@@ -6,6 +6,7 @@ from backend.app.services.chunking import chunk_documents
 from backend.app.services.vector_store import (
     index_chunks,
     get_collection_count,
+    reset_collection,
     COLLECTION_NAME,
 )
 
@@ -23,7 +24,10 @@ def index_finbase_documents():
     chunks = chunk_documents(processed_documents)
     print(f"Total chunks created: {len(chunks)}")
 
-    print("\n4. Indexing chunks in ChromaDB...")
+    print("\n4. Resetting existing ChromaDB collection...")
+    reset_collection()
+
+    print("\n5. Indexing chunks in ChromaDB...")
     indexed_count = index_chunks(chunks)
 
     stored_count = get_collection_count()

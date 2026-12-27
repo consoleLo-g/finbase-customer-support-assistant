@@ -1,3 +1,4 @@
+
 import hashlib
 import re
 from collections import defaultdict
@@ -21,7 +22,6 @@ SECTION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# Recognizes FAQ identifiers such as Q001, Q002, etc.
 FAQ_START_PATTERN = re.compile(
     r"^\s*(Q\d{3,})\b",
     re.IGNORECASE,
@@ -69,12 +69,27 @@ def remove_table_of_contents(text: str) -> str:
     return "\n".join(result).strip()
 
 
-def generate_chunk_id(source, page, chunk_type, chunk_index, content):
-    raw_id = f"{source}|{page}|{chunk_type}|{chunk_index}|{content}"
-    return hashlib.sha256(raw_id.encode("utf-8")).hexdigest()
+def generate_chunk_id(
+    source,
+    page,
+    chunk_type,
+    chunk_index,
+    content,
+):
+    raw_id = (
+        f"{source}|{page}|{chunk_type}|"
+        f"{chunk_index}|{content}"
+    )
+
+    return hashlib.sha256(
+        raw_id.encode("utf-8")
+    ).hexdigest()
 
 
-def split_table(table_text: str, max_size=CHUNK_SIZE) -> list[str]:
+def split_table(
+    table_text: str,
+    max_size=CHUNK_SIZE,
+) -> list[str]:
     """Split a table by rows and repeat its header in each chunk."""
 
     rows = [
@@ -101,18 +116,23 @@ def split_table(table_text: str, max_size=CHUNK_SIZE) -> list[str]:
             current_rows.append(row)
         else:
             if len(current_rows) > 1:
-                table_chunks.append("\n".join(current_rows))
+                table_chunks.append(
+                    "\n".join(current_rows)
+                )
 
-            # Keep the original header with the next data row.
             current_rows = [header, row]
 
-            # An individual row can exceed the limit.
+            # Preserve an individual row even when it exceeds the limit.
             if len("\n".join(current_rows)) > max_size:
-                table_chunks.append("\n".join(current_rows))
+                table_chunks.append(
+                    "\n".join(current_rows)
+                )
                 current_rows = [header]
 
     if len(current_rows) > 1:
-        table_chunks.append("\n".join(current_rows))
+        table_chunks.append(
+            "\n".join(current_rows)
+        )
 
     return table_chunks
 
@@ -150,7 +170,10 @@ def build_chunk(
     }
 
 
-def split_text_by_section(text: str, current_section=None):
+def split_text_by_section(
+    text: str,
+    current_section=None,
+):
     """Split page text into blocks while tracking the active section."""
 
     lines = text.splitlines()
@@ -167,7 +190,9 @@ def split_text_by_section(text: str, current_section=None):
                 content = "\n".join(current_lines).strip()
 
                 if content:
-                    sections.append((active_section, content))
+                    sections.append(
+                        (active_section, content)
+                    )
 
             active_section = (
                 f"Section {match.group(1)}: {match.group(2)}"
@@ -181,19 +206,23 @@ def split_text_by_section(text: str, current_section=None):
         content = "\n".join(current_lines).strip()
 
         if content:
-            sections.append((active_section, content))
+            sections.append(
+                (active_section, content)
+            )
 
     return sections, active_section
 
 
 def split_faq_entries(text: str):
     """
-    Split FAQ text into individual entries using IDs such as Q001.
+    Split FAQ content into individual entries.
 
-    Returns None when no FAQ identifiers are found.
+    Text before the first FAQ identifier is preserved as a
+    separate block instead of being incorrectly classified as FAQ.
     """
 
     lines = text.splitlines()
+    prefix_lines = []
     entries = []
     current_lines = []
     found_faq = False
@@ -211,7 +240,10 @@ def split_faq_entries(text: str):
             current_lines = [line]
 
         else:
-            current_lines.append(line)
+            if found_faq:
+                current_lines.append(line)
+            else:
+                prefix_lines.append(line)
 
     if current_lines:
         entry = "\n".join(current_lines).strip()
@@ -219,27 +251,69 @@ def split_faq_entries(text: str):
         if entry:
             entries.append(entry)
 
-    return entries if found_faq else None
+    if not found_faq:
+        return None
+
+    prefix = "\n".join(prefix_lines).strip()
+
+    return prefix, entries
 
 
-def split_content_block(content: str):
+def get_base_chunk_type(section):
     """
-    Keep FAQ entries together when they fit within the chunk limit.
-    Split oversized entries as a fallback.
+    Classify ordinary content using its section metadata.
+
+    FAQ entries are classified separately by their identifiers.
     """
 
-    faq_entries = split_faq_entries(content)
+    if section and SECTION_PATTERN.match(section):
+        return "policy"
 
-    if faq_entries is None:
-        return text_splitter.split_text(content)
+    return "text"
 
+
+def split_content_block(
+    content: str,
+    section=None,
+):
+    """
+    Return (content, chunk_type) pairs.
+
+    FAQ entries remain separate. Introductory content preceding
+    the first FAQ retains its normal policy/text classification.
+    """
+
+    faq_result = split_faq_entries(content)
+    base_type = get_base_chunk_type(section)
+
+    if faq_result is None:
+        return [
+            (part, base_type)
+            for part in text_splitter.split_text(content)
+            if part.strip()
+        ]
+
+    prefix, faq_entries = faq_result
     chunks = []
 
+    # Preserve content before the first FAQ.
+    if prefix:
+        chunks.extend(
+            (part, base_type)
+            for part in text_splitter.split_text(prefix)
+            if part.strip()
+        )
+
+    # Keep each FAQ entry together when possible.
     for entry in faq_entries:
         if len(entry) <= CHUNK_SIZE:
-            chunks.append(entry)
+            chunks.append((entry, "faq"))
         else:
-            chunks.extend(text_splitter.split_text(entry))
+            chunks.extend(
+                (part, "faq")
+                for part in text_splitter.split_text(entry)
+                if part.strip()
+            )
 
     return chunks
 
@@ -275,11 +349,14 @@ def get_table_section(
         key=lambda heading: heading["y"],
     )
 
-    return closest_heading.get("section", inherited_section)
+    return closest_heading.get(
+        "section",
+        inherited_section,
+    )
 
 
 def chunk_documents(documents):
-    """Create section-aware text and table chunks from page documents."""
+    """Create section-aware text, FAQ and table chunks."""
 
     all_chunks = []
     active_sections = defaultdict(lambda: None)
@@ -298,13 +375,15 @@ def chunk_documents(documents):
             initial_section,
         )
 
-        # Create ordinary text chunks.
         text_chunk_index = 0
 
         for section, block in section_blocks:
-            text_parts = split_content_block(block)
+            content_parts = split_content_block(
+                block,
+                section,
+            )
 
-            for text_part in text_parts:
+            for text_part, chunk_type in content_parts:
                 text_part = text_part.strip()
 
                 if not text_part:
@@ -314,7 +393,7 @@ def chunk_documents(documents):
                     build_chunk(
                         text_part,
                         metadata,
-                        "text",
+                        chunk_type,
                         text_chunk_index,
                         section,
                     )
@@ -325,7 +404,6 @@ def chunk_documents(documents):
         # Retain the final section for the next page.
         active_sections[source] = final_section
 
-        # Associate each table with its own preceding heading.
         tables = document.get("tables", [])
         table_metadata = document.get("table_metadata", [])
         section_headings = document.get("section_headings", [])

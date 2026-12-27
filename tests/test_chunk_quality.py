@@ -15,6 +15,13 @@ from backend.app.services.chunking import (
 MAX_CHUNK_SIZE = 700
 MIN_REVIEW_LENGTH = 100
 
+VALID_CHUNK_TYPES = {
+    "policy",
+    "faq",
+    "table",
+    "text",
+}
+
 # Financially significant numeric patterns:
 # percentages, decimal values, and comma-separated amounts.
 NUMBER_PATTERN = re.compile(
@@ -98,8 +105,24 @@ def audit_chunks(documents, chunks):
         if not metadata.get("section"):
             issues["missing_section"].append(location)
 
-        if metadata.get("chunk_type") not in ("text", "table"):
+        if metadata.get("chunk_type") not in VALID_CHUNK_TYPES:
             issues["invalid_chunk_type"].append(location)
+
+        chunk_type = metadata.get("chunk_type")
+
+        if chunk_type == "faq" and not re.match(
+            r"^\s*Q\d{3,}\b",
+            content,
+            re.IGNORECASE,
+        ):
+            issues["invalid_faq_classification"].append(location)
+
+        if chunk_type == "policy" and not re.match(
+            r"^\s*Section\s+",
+            metadata.get("section", ""),
+            re.IGNORECASE,
+        ):
+            issues["invalid_policy_classification"].append(location)
 
     # --------------------------------------------------
     # 2. TOC contamination checks
@@ -158,7 +181,11 @@ def audit_chunks(documents, chunks):
     for page_key, page_chunks in chunks_by_page.items():
         text_chunks = [
             c for c in page_chunks
-            if c["metadata"].get("chunk_type") == "text"
+            if c["metadata"].get("chunk_type") in {
+                "policy",
+                "faq",
+                "text",
+            }
         ]
 
         table_chunks = [

@@ -45,6 +45,40 @@ def get_collection(collection_name=COLLECTION_NAME):
     )
 
 
+def reset_collection(collection_name=COLLECTION_NAME):
+    """
+    Delete and recreate a collection.
+
+    Use this when rebuilding the index after changing
+    chunking logic, metadata, or document contents.
+    """
+    client = get_chroma_client()
+
+    try:
+        client.delete_collection(name=collection_name)
+        print(f"Deleted existing collection: {collection_name}")
+
+    except Exception as error:
+        # A collection that does not exist yet is fine.
+        # Avoid silently ignoring unrelated deletion errors.
+        existing_names = [
+            collection.name
+            for collection in client.list_collections()
+        ]
+
+        if collection_name in existing_names:
+            raise error
+
+    collection = client.create_collection(
+        name=collection_name,
+        metadata={"hnsw:space": "cosine"},
+    )
+
+    print(f"Created fresh collection: {collection_name}")
+
+    return collection
+
+
 def prepare_metadata(metadata: dict) -> dict:
     """
     ChromaDB metadata supports scalar values.
@@ -68,11 +102,18 @@ def index_chunks(
     """
     Generate embeddings and store chunks in ChromaDB.
 
-    Uses upsert so indexing the same chunks again
-    updates existing records instead of duplicating them.
+    Uses upsert so matching IDs are updated instead of duplicated.
     """
     if not chunks:
         return 0
+
+    if batch_size <= 0:
+        raise ValueError("Batch size must be greater than zero.")
+
+    ids = [chunk["id"] for chunk in chunks]
+
+    if len(ids) != len(set(ids)):
+        raise ValueError("Duplicate chunk IDs detected.")
 
     collection = get_collection(collection_name)
 
@@ -88,7 +129,7 @@ def index_chunks(
 
         embeddings = generate_embeddings(contents)
 
-        ids = [
+        batch_ids = [
             chunk["id"]
             for chunk in batch
         ]
@@ -99,7 +140,7 @@ def index_chunks(
         ]
 
         collection.upsert(
-            ids=ids,
+            ids=batch_ids,
             documents=contents,
             embeddings=embeddings,
             metadatas=metadatas,

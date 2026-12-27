@@ -56,7 +56,7 @@ def extract_tables_with_regions(page):
 
             tables.append(formatted_table)
             table_metadata.append({
-                "table_index": table_index,
+                "table_index": len(tables),
                 "bbox": bbox,
                 "column_count": max(
                     (len(row) for row in rows),
