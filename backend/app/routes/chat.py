@@ -2,6 +2,7 @@
 from fastapi import APIRouter, HTTPException, status
 
 from backend.app.schemas.chat_schema import ChatRequest, ChatResponse
+from backend.app.services.indexing_service import indexing_status
 
 from backend.app.services.rag_service import answer_question
 
@@ -31,6 +32,15 @@ def chat(request: ChatRequest):
     so customers can ask contextual follow-up questions.
     """
 
+    if indexing_status["status"] != "ready":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "status": indexing_status["status"],
+                "message": indexing_status["message"],
+            },
+        )
+    
     try:
         # Step 1: Get an existing conversation ID or create one.
         conversation_id = (

@@ -1,18 +1,53 @@
+
 import os
+import asyncio
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
 from backend.app.routes.chat import router as chat_router
+from backend.app.services.indexing_service import (
+    index_finbase_documents,
+    indexing_status,
+)
+
+
+async def run_indexing():
+    indexing_status["status"] = "indexing"
+    indexing_status["message"] = "FinBase documents are being indexed."
+
+    try:
+        await asyncio.to_thread(index_finbase_documents)
+
+        indexing_status["status"] = "ready"
+        indexing_status["message"] = "FinBase documents are ready."
+
+    except Exception as error:
+        indexing_status["status"] = "failed"
+        indexing_status["message"] = str(error)
+
+        print(f"Document indexing failed: {error}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    indexing_task = asyncio.create_task(run_indexing())
+
+    yield
+
+    if not indexing_task.done():
+        indexing_task.cancel()
 
 
 app = FastAPI(
     title="FinBase Customer Support Assistant",
     description="AI-powered customer support using Retrieval-Augmented Generation (RAG)",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 
-# Allow requests from the local React frontend.
 frontend_url = os.getenv("FRONTEND_URL", "")
 
 allowed_origins = [
@@ -35,6 +70,7 @@ app.add_middleware(
 
 app.include_router(chat_router)
 
+
 @app.get("/")
 def root():
     return {
@@ -46,6 +82,7 @@ def root():
 @app.get("/health")
 def health():
     return {
-        "success": True,
-        "status": "healthy",
+        "success": indexing_status["status"] == "ready",
+        "status": indexing_status["status"],
+        "message": indexing_status["message"],
     }
