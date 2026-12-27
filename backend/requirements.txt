@@ -1,0 +1,26 @@
+
+fastapi
+uvicorn[standard]
+python-dotenv
+pydantic-settings
+
+# PDF processing
+PyMuPDF
+
+# LangChain
+langchain
+langchain-community
+langchain-text-splitters
+
+# Embeddings
+sentence-transformers
+
+# Vector database
+chromadb
+
+# LLM
+google-genai
+
+# Testing
+pytest
+httpx
