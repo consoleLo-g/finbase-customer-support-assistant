@@ -17,6 +17,7 @@ sentence-transformers
 
 # Vector database
 chromadb
+rank-bm25
 
 # LLM
 google-genai
