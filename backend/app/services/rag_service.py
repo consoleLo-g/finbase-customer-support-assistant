@@ -1,31 +1,50 @@
 
 from backend.app.config import settings
 from backend.app.services.retriever import retrieve_documents
-from backend.app.services.llm_service import generate_answer
+from backend.app.services.llm_service import (
+    generate_answer,
+    rewrite_follow_up_question,
+)
 
 
-def answer_question(question: str) -> dict:
+def answer_question(
+    question: str,
+    conversation_history: list[dict] | None = None,
+) -> dict:
+    """
+    Answer a customer question using RAG.
+
+    Conversation history is used only to resolve follow-up
+    questions. All factual answers come from freshly retrieved
+    policy documents.
+    """
+
     if not question or not question.strip():
         raise ValueError("Question cannot be empty.")
 
-    cleaned_question = question.strip()
+    original_question = question.strip()
 
-    # Step 1: Retrieve the most relevant chunks normally.
+    # Step 1: Resolve the question using conversation context.
+    resolved_question = rewrite_follow_up_question(
+        question=original_question,
+        conversation_history=conversation_history,
+    )
+
+    # Step 2: Retrieve fresh evidence using the resolved question.
     retrieved_documents = retrieve_documents(
-        query=cleaned_question,
+        query=resolved_question,
         top_k=settings.TOP_K,
     )
 
-    # Step 2: Identify the most relevant source document.
+    # Step 3: Retrieve relevant tables from the primary source.
     if retrieved_documents:
         primary_source = retrieved_documents[0].get(
             "metadata", {}
         ).get("source")
 
-        # Step 3: Retrieve relevant tables from that document.
         if primary_source:
             table_documents = retrieve_documents(
-                query=cleaned_question,
+                query=resolved_question,
                 top_k=2,
                 where={
                     "$and": [
@@ -35,7 +54,7 @@ def answer_question(question: str) -> dict:
                 },
             )
 
-            # Step 4: Merge results and remove duplicate chunks.
+            # Step 4: Combine results without duplicate evidence.
             seen_ids = set()
             seen_contents = set()
             combined_documents = []
@@ -44,7 +63,6 @@ def answer_question(question: str) -> dict:
                 chunk_id = document.get("id")
                 content = document.get("content", "").strip()
 
-                # Normalize whitespace and case for exact content comparison.
                 normalized_content = " ".join(
                     content.split()
                 ).lower()
@@ -62,16 +80,16 @@ def answer_question(question: str) -> dict:
 
             retrieved_documents = combined_documents
 
-    # Step 5: Generate an answer using combined evidence.
+    # Step 5: Generate the answer using fresh retrieved evidence.
     result = generate_answer(
-        question=cleaned_question,
+        question=resolved_question,
         retrieved_documents=retrieved_documents,
     )
 
-    # Step 6: Return the final RAG response.
+    # Preserve the customer's original question in the API response.
     return {
         "success": result["success"],
-        "question": cleaned_question,
+        "question": original_question,
         "answer": result["answer"],
         "sources": result["sources"],
         "abstained": result["abstained"],
